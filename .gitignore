@@ -1,0 +1,48 @@
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Raw, Interim, Processed Datasets & Large Artifacts (Never commit restricted/large data)
+data/raw/
+data/interim/
+data/processed/
+data/uploads/
+artifacts/models/
+mlruns/
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.parquet
+*.pkl
+*.joblib
+*.xgb
+
+# Frontend (Next.js)
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/coverage/
+playwright-report/
+test-results/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

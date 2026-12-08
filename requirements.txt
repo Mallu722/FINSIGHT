@@ -1,0 +1,36 @@
+# Core Data Science & Numerical Computing
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.13.0
+openpyxl>=3.1.2
+
+# Machine Learning & Imbalance Handling
+scikit-learn>=1.5.0
+xgboost>=2.1.0
+lightgbm>=4.5.0
+imbalanced-learn>=0.12.0
+optuna>=3.6.0
+
+# Explainability & Fairness
+shap>=0.46.0
+fairlearn>=0.10.0
+
+# Visualization
+matplotlib>=3.9.0
+seaborn>=0.13.0
+plotly>=5.22.0
+
+# Backend & Database
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.8.0
+pydantic-settings>=2.4.0
+sqlalchemy>=2.0.32
+alembic>=1.13.2
+psycopg[binary]>=3.2.0
+python-multipart>=0.0.9
+
+# MLOps & Testing
+mlflow>=2.15.0
+pytest>=8.3.0
+httpx>=0.27.0
