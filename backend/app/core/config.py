@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     # Set DATABASE_URL in .env for PostgreSQL (e.g. postgresql+psycopg://user:pass@localhost:5432/finsight_db)
     database_url: str = "sqlite:///./finsight_app.db"
     secret_key: str = "finsight-dev-secret-change-in-production-32chars"
+    role_passcode_manager: str = "FINSIGHT-MGR-2026"
+    role_passcode_data_scientist: str = "FINSIGHT-DS-2026"
     access_token_expire_minutes: int = 720
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     max_upload_size_mb: float = 50.0

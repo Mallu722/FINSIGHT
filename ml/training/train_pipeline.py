@@ -24,6 +24,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from ml.evaluation.evaluator import (
     compute_classification_metrics,
+    compute_curve_points,
     optimize_threshold_by_business_cost,
 )
 from ml.features.feature_engineering import ENGINEERED_FEATURE_NAMES, FeatureEngineer
@@ -125,12 +126,14 @@ def run_training_benchmark(
 
         val_probs = pipe.predict_proba(X_val)[:, 1]
         metrics = compute_classification_metrics(y_val, val_probs, threshold=0.50)
+        curves = compute_curve_points(y_val, val_probs)
         benchmark_results.append(
             {
                 "model_name": name,
                 "use_smote": use_smote,
                 "train_seconds": train_sec,
                 "validation_metrics": metrics,
+                "curves": curves,
             }
         )
         fitted_pipelines[name] = pipe
@@ -204,6 +207,8 @@ def run_training_benchmark(
     # Final evaluation ONCE on untouched holdout test set
     test_probs = final_model.predict_proba(X_test)[:, 1]
     holdout_metrics = compute_classification_metrics(y_test, test_probs, threshold=chosen_threshold)
+    holdout_curves = compute_curve_points(y_test, test_probs)
+    holdout_metrics["curves"] = holdout_curves
 
     model_out.parent.mkdir(parents=True, exist_ok=True)
 

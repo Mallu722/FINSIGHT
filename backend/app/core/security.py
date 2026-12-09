@@ -108,3 +108,20 @@ def get_current_user(
             detail="User account not found or inactive.",
         )
     return user
+
+
+def require_roles(*allowed_roles: str):
+    """Dependency enforcing role-based access control on protected FastAPI routes."""
+
+    def _checker(current_user: UserRecord = Depends(get_current_user)) -> UserRecord:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"Access denied for role '{current_user.role}'. "
+                    f"Required role: {', '.join(allowed_roles)}."
+                ),
+            )
+        return current_user
+
+    return _checker

@@ -1,66 +1,95 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { apiFetch, API_BASE, getStoredToken } from "@/lib/api";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { CheckCircle, Download, UploadCloud, XCircle } from "lucide-react";
+import { friendlyFeatureName } from "@/lib/labels";
+import { useAuth } from "@/components/AuthProvider";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ChartCard } from "@/components/ui/ChartCard";
+import { MetricCard } from "@/components/ui/MetricCard";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { ColumnDef, DataTable } from "@/components/ui/DataTable";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Database,
+  Download,
+  FileSpreadsheet,
+  FileWarning,
+  RotateCcw,
+  Trash2,
+  UploadCloud,
+} from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-interface DatasetItem {
-  id: number;
-  name: string;
-  source: string;
-  filename: string;
-  row_count: number;
-  column_count: number;
-  has_target: boolean;
-  fingerprint_sha256: string;
-  validation_status: string;
-  uploaded_at: string;
+type Tab = "upload" | "quality" | "eda";
+
+interface IssueRow {
+  column: string;
+  issue_type: string;
+  affected_records: number;
+  severity: string;
+  cleaning_status: string;
 }
 
-export default function DatasetsPage() {
-  const [datasets, setDatasets] = useState<DatasetItem[]>([]);
-  const [uploadResult, setUploadResult] = useState<any>(null);
-  const [selectedEda, setSelectedEda] = useState<any>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+const ISSUE_COLUMNS: ColumnDef<IssueRow>[] = [
+  { key: "col", header: "Field", render: (r) => <span className="text-xs font-medium text-[#172538]">{friendlyFeatureName(r.column)}</span> },
+  { key: "type", header: "Check Type", render: (r) => <span className="text-xs">{r.issue_type}</span> },
+  { key: "cnt", header: "Rows Affected", align: "right", render: (r) => <span className="text-xs font-semibold">{r.affected_records.toLocaleString()}</span> },
+  { key: "sev", header: "Priority", render: (r) => <StatusBadge label={r.severity} variant={r.severity.toLowerCase() as any} /> },
+  { key: "st", header: "How Handled", render: (r) => <StatusBadge label={r.cleaning_status} variant="validated" /> },
+];
 
-  const loadDatasets = () => {
-    apiFetch<{ items: DatasetItem[] }>("/datasets")
-      .then((res) => {
-        setDatasets(res.items);
-        if (res.items.length > 0 && !selectedEda) {
-          inspectEda(res.items[0].id);
-        }
-      })
-      .catch((e) => setError(e.message));
-  };
+export default function UnifiedDataWorkspacePage() {
+  const { user } = useAuth();
+  const canManageDatasets = user?.role === "Data Scientist" || user?.role === "Manager";
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<Tab>("upload");
+  const [datasets, setDatasets] = useState<any[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [profile, setProfile] = useState<any>(null);
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const t = new URLSearchParams(window.location.search).get("tab");
+      if (t === "quality" || t === "eda" || t === "upload") setTab(t);
+    }
     loadDatasets();
   }, []);
 
-  const inspectEda = async (id: number) => {
+  const loadDatasets = async () => {
     try {
-      const res = await apiFetch<any>(`/datasets/${id}/eda`);
-      setSelectedEda(res);
+      const res = await apiFetch<{ items: any[] }>("/datasets");
+      setDatasets(res.items);
+      if (res.items.length > 0) {
+        selectDataset(res.items[0].id);
+      } else {
+        setProfile(null);
+      }
     } catch (err: any) {
       setError(err.message);
     }
   };
 
-  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    setUploadResult(null);
+  const selectDataset = async (id: number) => {
+    setSelectedId(id);
+    const prof = await apiFetch<any>(`/datasets/${id}/profile`);
+    setProfile(prof);
+  };
 
+  const handleFile = async (file: File) => {
+    setUploading(true);
+    setProgress(40);
+    setError(null);
     const form = new FormData();
     form.append("file", file);
-
     try {
       const token = getStoredToken();
+      setProgress(75);
       const res = await fetch(`${API_BASE}/datasets/upload`, {
         method: "POST",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -68,157 +97,284 @@ export default function DatasetsPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || "Upload failed");
-      setUploadResult(json.validation);
-      setSelectedEda({ dataset_id: json.dataset_id, name: file.name, eda: json.eda, validation: json.validation });
-      loadDatasets();
+      setProgress(100);
+      queryClient.invalidateQueries();
+      await loadDatasets();
+      if (json.dataset_id) selectDataset(json.dataset_id);
     } catch (err: any) {
       setError(err.message);
+      setProgress(0);
     } finally {
       setUploading(false);
     }
   };
 
+  const clearAllData = async () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("finsight_user_cleared", "1");
+    }
+    await apiFetch("/workspace/clear", { method: "DELETE" });
+    queryClient.invalidateQueries();
+    setDatasets([]);
+    setProfile(null);
+    setSelectedId(null);
+  };
+
+  const reloadStarter = async () => {
+    if (typeof window !== "undefined") {
+      sessionStorage.removeItem("finsight_user_cleared");
+    }
+    await apiFetch("/workspace/load-starter", { method: "POST" });
+    queryClient.invalidateQueries();
+    loadDatasets();
+  };
+
+  const prof = profile?.profile;
+  const eda = profile?.eda;
+  const missingData = prof
+    ? Object.entries(prof.missing_counts || {})
+        .filter(([, cnt]) => Number(cnt) > 0)
+        .map(([col, cnt]) => ({ column: friendlyFeatureName(col), missing: Number(cnt) }))
+    : [];
+  const totalMissing = missingData.reduce((s, d) => s + d.missing, 0);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Datasets, Quality & EDA</h1>
-          <p className="text-sm text-slate-600">
-            Upload your real CSV/Excel dataset to store records in the database, validate quality, and explore statistical EDA.
-          </p>
-        </div>
-        <a
-          href={`${API_BASE}/datasets/template`}
-          download="finsight_schema_template.csv"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm"
-        >
-          <Download className="h-3.5 w-3.5" /> Empty CSV Header Template
-        </a>
+      <PageHeader
+        title="Upload & Data Health"
+        description="Upload borrower CSV/Excel files, verify data quality, and inspect patterns in one place."
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={`${API_BASE}/datasets/template`}
+              download="finsight_csv_template.csv"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-[#E5EAF0] text-xs font-semibold text-[#172538] hover:bg-[#F5F7FA]"
+            >
+              <Download className="h-3.5 w-3.5" /> CSV Template
+            </a>
+            {datasets.length === 0 && canManageDatasets ? (
+              <button
+                onClick={reloadStarter}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#168C83] text-white text-xs font-semibold hover:opacity-90"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Load Starter Portfolio
+              </button>
+            ) : canManageDatasets && datasets.length > 0 ? (
+              <button
+                onClick={clearAllData}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-red-200 text-xs font-semibold text-[#D64D4D] hover:bg-red-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Clear Data
+              </button>
+            ) : null}
+          </div>
+        }
+      />
+
+      {/* Clean 3-Tab Switcher replacing 3 separate redundant pages */}
+      <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-[#E5EAF0] w-fit shadow-card">
+        {[
+          { id: "upload", label: "1. Upload & Files" },
+          { id: "quality", label: "2. Data Health Check" },
+          { id: "eda", label: "3. Visual Insights (EDA)" },
+        ].map((t) => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id as Tab)}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              tab === t.id ? "bg-[#14243A] text-white" : "text-[#68778A] hover:text-[#172538]"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-        <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 rounded-xl p-8 cursor-pointer hover:border-blue-500 hover:bg-blue-50/30 transition">
-          <UploadCloud className="h-8 w-8 text-blue-600 mb-2" />
-          <span className="text-sm font-semibold text-slate-800">
-            {uploading ? "Validating & storing dataset in database..." : "Click to upload .csv or .xlsx dataset"}
-          </span>
-          <span className="text-xs text-slate-500 mt-1">
-            Supports Kaggle Give Me Some Credit (`cs-training.csv`) or matching custom financial CSVs • Max 50 MB
-          </span>
-          <input type="file" accept=".csv,.xlsx" onChange={handleUpload} className="hidden" />
-        </label>
+      {error && <div role="alert" className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-[#D64D4D]">{error}</div>}
 
-        {error && (
-          <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
-        )}
-
-        {uploadResult && (
-          <div className="mt-4 p-4 rounded-lg bg-slate-50 border border-slate-200 text-sm space-y-2">
-            <div className="flex items-center gap-2 font-semibold">
-              {uploadResult.passed ? (
-                <CheckCircle className="h-4 w-4 text-emerald-600" />
-              ) : (
-                <XCircle className="h-4 w-4 text-red-600" />
-              )}
-              <span>
-                Validation {uploadResult.passed ? "Passed" : "Failed"} — {uploadResult.row_count} rows, {uploadResult.column_count} columns
+      {tab === "upload" && (
+        <div className="space-y-6">
+          {!canManageDatasets ? (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-[#B57B14]">
+              Viewing datasets in <strong>{user?.role}</strong> read-only mode. Uploading or clearing datasets is restricted to Data Scientists and Managers.
+            </div>
+          ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (e.dataTransfer.files?.[0]) handleFile(e.dataTransfer.files[0]);
+              }}
+              className="lg:col-span-8 bg-white rounded-xl border border-dashed border-slate-300 p-6 flex items-center justify-between gap-4 cursor-pointer hover:border-[#3567D4] shadow-card"
+            >
+              <div className="flex items-center gap-4">
+                <div className="h-11 w-11 rounded-xl bg-[#F5F7FA] border border-[#E5EAF0] flex items-center justify-center text-[#3567D4] shrink-0">
+                  <UploadCloud className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-[#172538]">Drop your CSV or Excel file here</div>
+                  <p className="text-xs text-[#68778A] mt-0.5">
+                    Checks column format, missing entries, and duplicates automatically (max 50 MB).
+                  </p>
+                </div>
+              </div>
+              <span className="px-3.5 py-2 rounded-lg bg-[#3567D4] text-white text-xs font-semibold shrink-0">
+                Choose File
               </span>
-            </div>
-            {uploadResult.errors?.length > 0 && (
-              <ul className="list-disc pl-5 text-red-700 text-xs">
-                {uploadResult.errors.map((err: string, i: number) => <li key={i}>{err}</li>)}
-              </ul>
-            )}
-            {uploadResult.warnings?.length > 0 && (
-              <ul className="list-disc pl-5 text-amber-700 text-xs">
-                {uploadResult.warnings.map((w: string, i: number) => <li key={i}>{w}</li>)}
-              </ul>
-            )}
-          </div>
-        )}
-      </div>
+              <input type="file" accept=".csv,.xlsx" onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])} className="hidden" />
+            </label>
 
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-900">Your Uploaded Datasets ({datasets.length})</h2>
+            <div className="lg:col-span-4 bg-white rounded-xl border border-[#E5EAF0] p-5 shadow-card flex flex-col justify-center">
+              <div className="flex justify-between text-xs mb-2">
+                <span className="font-semibold text-[#172538]">{uploading ? "Validating..." : "Ready for Upload"}</span>
+                <span className="font-semibold text-[#3567D4]">{progress}%</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-[#F5F7FA] border border-[#E5EAF0] overflow-hidden">
+                <div className="h-full bg-[#3567D4] transition-all" style={{ width: `${progress}%` }} />
+              </div>
+              <p className="text-[11px] text-[#68778A] mt-2">Saved directly to your account database.</p>
+            </div>
+          </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-7 bg-white rounded-xl border border-[#E5EAF0] shadow-card overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E5EAF0]">
+                <h2 className="text-[15px] font-semibold text-[#172538]">Your Datasets ({datasets.length})</h2>
+              </div>
+              {datasets.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#68778A]">No files uploaded yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-[#F5F7FA] text-[#68778A] uppercase border-b border-[#E5EAF0]">
+                      <tr>
+                        <th className="px-4 py-3">File</th>
+                        <th className="px-4 py-3 text-right">Borrowers</th>
+                        <th className="px-4 py-3 text-right">Columns</th>
+                        <th className="px-4 py-3">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5EAF0]">
+                      {datasets.map((d) => (
+                        <tr
+                          key={d.id}
+                          onClick={() => selectDataset(d.id)}
+                          className={`cursor-pointer ${selectedId === d.id ? "bg-blue-50/70" : "hover:bg-[#F5F7FA]"}`}
+                        >
+                          <td className="px-4 py-3 font-medium text-[#172538] flex items-center gap-2">
+                            <FileSpreadsheet className="h-3.5 w-3.5 text-[#3567D4]" />
+                            <span>{d.name}</span>
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums">{d.row_count.toLocaleString()}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">{d.column_count}</td>
+                          <td className="px-4 py-3">
+                            <StatusBadge label={d.validation_status === "passed" ? "Passed" : "Invalid"} variant={d.validation_status === "passed" ? "passed" : "failed"} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-5 bg-white rounded-xl border border-[#E5EAF0] p-5 shadow-card">
+              {!profile ? (
+                <div className="py-10 text-center text-xs text-[#68778A]">Select a dataset to view columns.</div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#E5EAF0] pb-3">
+                    <h3 className="text-sm font-bold text-[#172538]">{profile.name}</h3>
+                    <StatusBadge label={profile.validation_status === "passed" ? "Verified" : "Failed"} variant={profile.validation_status === "passed" ? "passed" : "failed"} />
+                  </div>
+                  <div className="max-h-56 overflow-y-auto border border-[#E5EAF0] rounded-lg divide-y divide-[#E5EAF0]">
+                    {(profile.schema_columns || []).map((c: any) => (
+                      <div key={c.column} className="px-3 py-2 flex items-center justify-between text-xs">
+                        <span className="font-medium text-[#172538]">{friendlyFeatureName(c.column)}</span>
+                        <span className="font-mono text-[11px] text-[#68778A]">{c.dtype}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
-        {datasets.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            No datasets uploaded yet. Upload your first CSV or Excel dataset above to begin.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
-                <tr>
-                  <th className="px-6 py-3">Name</th>
-                  <th className="px-6 py-3">Rows</th>
-                  <th className="px-6 py-3">Target</th>
-                  <th className="px-6 py-3">Status</th>
-                  <th className="px-6 py-3">SHA-256</th>
-                  <th className="px-6 py-3">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {datasets.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50/70">
-                    <td className="px-6 py-3 font-medium text-slate-900">{d.name}</td>
-                    <td className="px-6 py-3">{d.row_count}</td>
-                    <td className="px-6 py-3 text-xs">{d.has_target ? "Labelled" : "Unlabelled"}</td>
-                    <td className="px-6 py-3">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${d.validation_status === "passed" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>
-                        {d.validation_status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-3 font-mono text-xs text-slate-500">{d.fingerprint_sha256.slice(0, 12)}...</td>
-                    <td className="px-6 py-3">
-                      <button onClick={() => inspectEda(d.id)} className="text-xs font-semibold text-blue-600 hover:underline">
-                        View EDA
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      )}
 
-      {selectedEda?.eda && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-            <h3 className="text-base font-semibold text-slate-900 mb-1">
-              Target Distribution ({selectedEda.name})
-            </h3>
-            <p className="text-xs text-slate-500 mb-4">Observed delinquency class balance in your uploaded file.</p>
-            <div className="h-56">
+      {tab === "quality" && prof && (
+        <div className="space-y-6">
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <MetricCard label="Total Rows" value={prof.row_count.toLocaleString()} subtitle={`${prof.column_count} fields inspected`} icon={Database} accent="navy" />
+            <MetricCard label="Blank / Missing Cells" value={totalMissing.toLocaleString()} subtitle="Auto-filled safely during training" icon={FileWarning} accent="warning" />
+            <MetricCard label="Duplicate Rows" value={prof.duplicate_rows} subtitle="Repeated entries checked" icon={AlertTriangle} accent="blue" />
+            <MetricCard label="Health Check" value={prof.passed ? "Passed" : "Needs Fix"} subtitle="Schema & number limits" icon={CheckCircle2} accent={prof.passed ? "positive" : "critical"} />
+          </section>
+
+          <div className="bg-white rounded-xl border border-[#E5EAF0] shadow-card overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E5EAF0]">
+              <h2 className="text-[15px] font-semibold text-[#172538]">Detected Data Notes ({profile.name})</h2>
+            </div>
+            <DataTable columns={ISSUE_COLUMNS} rows={profile.issues || []} emptyMessage="All fields passed with zero missingness or outlier warnings." />
+          </div>
+        </div>
+      )}
+
+      {tab === "eda" && eda && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <ChartCard title="Age Breakdown of Borrowers" description="How many borrowers fall into each age bracket.">
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={eda.age_distribution || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5EAF0" vertical={false} />
+                    <XAxis dataKey="band" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar dataKey="count" fill="#3567D4" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </ChartCard>
+
+            <ChartCard title="Impact of 90+ Day Delays on Default Rate" description="Higher past-due counts correspond to higher observed delinquency rates.">
+              <div className="h-56">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={eda.late_90_delinquency_rates || []}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E5EAF0" vertical={false} />
+                    <XAxis dataKey="times_90_late" tick={{ fontSize: 11 }} />
+                    <YAxis unit="%" tick={{ fontSize: 11 }} />
+                    <Tooltip formatter={(v: number) => [`${v}%`, "Default Rate"]} />
+                    <Bar dataKey="delinquency_rate_pct" fill="#D64D4D" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </ChartCard>
+          </div>
+
+          <ChartCard title="Which Factors Relate Most to Payment Delays?" description="Positive bars mean higher values go together with higher default risk.">
+            <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={selectedEda.eda.target_distribution || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
+                <BarChart
+                  data={(eda.target_correlations || []).map((c: any) => ({ ...c, label: friendlyFeatureName(c.feature) }))}
+                  layout="vertical"
+                  margin={{ left: 95 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E5EAF0" horizontal={false} />
+                  <XAxis type="number" domain={[-1, 1]} tick={{ fontSize: 11 }} />
+                  <YAxis dataKey="label" type="category" width={190} tick={{ fontSize: 11 }} />
                   <Tooltip />
-                  <Bar dataKey="count" fill="#0D9488" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="correlation" radius={[0, 4, 4, 0]}>
+                    {(eda.target_correlations || []).map((item: any, idx: number) => (
+                      <Cell key={idx} fill={item.correlation >= 0 ? "#D64D4D" : "#168C83"} />
+                    ))}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-            <h3 className="text-base font-semibold text-slate-900 mb-1">Borrower Age Distribution</h3>
-            <p className="text-xs text-slate-500 mb-4">Age band counts across uploaded records.</p>
-            <div className="h-56">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={selectedEda.eda.age_distribution || []}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="band" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip />
-                  <Bar dataKey="count" fill="#2563EB" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+          </ChartCard>
         </div>
       )}
     </div>

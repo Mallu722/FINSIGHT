@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { apiFetch } from "@/lib/api";
+import { riskPlainMeaning } from "@/lib/labels";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { RiskBadge } from "@/components/RiskBadge";
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ArrowRight, Plus } from "lucide-react";
 
 const DEFAULT_FORM = {
   customer_id: "",
@@ -19,63 +22,34 @@ const DEFAULT_FORM = {
   NumberOfDependents: 1,
 };
 
-export default function CustomersPage() {
+export default function CustomersListPage() {
   const [customers, setCustomers] = useState<any[]>([]);
-  const [hasModel, setHasModel] = useState<boolean>(false);
-  const [selectedId, setSelectedId] = useState<string>("");
-  const [riskDetail, setRiskDetail] = useState<any>(null);
-  const [explanation, setExplanation] = useState<any>(null);
-  const [whatIfUtil, setWhatIfUtil] = useState<number>(0.35);
-  const [whatIfResult, setWhatIfResult] = useState<any>(null);
-  const [newForm, setNewForm] = useState<any>(DEFAULT_FORM);
+  const [hasModel, setHasModel] = useState(false);
+  const [search, setSearch] = useState("");
+  const [bandFilter, setBandFilter] = useState("ALL");
+  const [showNew, setShowNew] = useState(false);
+  const [form, setForm] = useState<any>(DEFAULT_FORM);
   const [liveScore, setLiveScore] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("q");
+      if (q) setSearch(q);
+    }
     apiFetch<{ has_model: boolean; items: any[] }>("/customers?limit=30")
       .then((res) => {
         setCustomers(res.items);
         setHasModel(res.has_model);
-        if (res.items.length > 0 && res.has_model) {
-          selectCustomer(res.items[0].customer_id);
-        }
       })
       .catch((e) => setError(e.message));
   }, []);
 
-  const selectCustomer = async (cid: string) => {
-    setSelectedId(cid);
-    setWhatIfResult(null);
-    setError(null);
-    try {
-      const [r, e] = await Promise.all([
-        apiFetch<any>(`/customers/${encodeURIComponent(cid)}/risk`),
-        apiFetch<any>(`/customers/${encodeURIComponent(cid)}/explanation`),
-      ]);
-      setRiskDetail(r);
-      setExplanation(e);
-      setWhatIfUtil(Number(r.features?.RevolvingUtilizationOfUnsecuredLines ?? 0.35));
-    } catch (err: any) {
-      setError(err.message);
-    }
-  };
-
-  const runWhatIf = async () => {
-    if (!riskDetail) return;
-    const simFeatures = { ...riskDetail.features, RevolvingUtilizationOfUnsecuredLines: whatIfUtil };
-    const res = await apiFetch<any>("/what-if", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ customer_id: selectedId, features: simFeatures }),
-    });
-    setWhatIfResult(res);
-  };
-
-  const submitLiveScore = async (e: React.FormEvent) => {
+  const submitScore = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     try {
-      const { customer_id, ...features } = newForm;
+      const { customer_id, ...features } = form;
       const res = await apiFetch<any>("/predictions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -87,165 +61,130 @@ export default function CustomersPage() {
     }
   };
 
+  const filtered = customers.filter((c) => {
+    const matchText =
+      c.customer_id.toLowerCase().includes(search.toLowerCase()) ||
+      (c.segment_label || "").toLowerCase().includes(search.toLowerCase());
+    const matchBand = bandFilter === "ALL" || c.risk_band === bandFilter;
+    return matchText && matchBand;
+  });
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Customer Risk & Explainable AI</h1>
-        <p className="text-sm text-slate-600">
-          Inspect uploaded borrower records, local feature attributions, What-If simulations, or score a new borrower directly into the database.
-        </p>
-      </div>
-
-      {error && <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>}
-
-      <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900 mb-3">Score New Borrower (Persisted to Database)</h2>
-        <form onSubmit={submitLiveScore} className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Customer Ref ID</label>
-            <input
-              value={newForm.customer_id}
-              onChange={(e) => setNewForm({ ...newForm, customer_id: e.target.value })}
-              placeholder="APP_1042"
-              required
-              className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Utilization (0-1.5)</label>
-            <input type="number" step="0.01" min="0" value={newForm.RevolvingUtilizationOfUnsecuredLines} onChange={(e) => setNewForm({ ...newForm, RevolvingUtilizationOfUnsecuredLines: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Age</label>
-            <input type="number" min="18" max="120" value={newForm.age} onChange={(e) => setNewForm({ ...newForm, age: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Debt Ratio</label>
-            <input type="number" step="0.01" min="0" value={newForm.DebtRatio} onChange={(e) => setNewForm({ ...newForm, DebtRatio: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Monthly Income</label>
-            <input type="number" min="0" value={newForm.MonthlyIncome} onChange={(e) => setNewForm({ ...newForm, MonthlyIncome: Number(e.target.value) })} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm" />
-          </div>
-          <button type="submit" disabled={!hasModel} className="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
-            Predict & Save
+      <PageHeader
+        title="Check Customer Risk"
+        description="Click any customer to see their plain-English risk score, why they were flagged, and record a team decision."
+        action={
+          <button
+            onClick={() => setShowNew((v) => !v)}
+            disabled={!hasModel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#3567D4] text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Check New Applicant
           </button>
-        </form>
-        {liveScore && (
-          <div className="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-sm">
-            <span>
-              Saved Prediction #{liveScore.prediction_id} for <strong>{liveScore.customer_id}</strong>: <strong>{(liveScore.default_probability * 100).toFixed(1)}%</strong>
-            </span>
-            <RiskBadge band={liveScore.risk_band} />
-          </div>
-        )}
-      </div>
+        }
+      />
 
-      {customers.length === 0 ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-          No customer records in your workspace yet. Upload a dataset first on the Datasets page.
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm text-slate-900">
-              Uploaded Borrowers ({customers.length})
+      {error && <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-[#D64D4D]">{error}</div>}
+
+      {showNew && (
+        <div className="bg-white rounded-xl border border-[#E5EAF0] p-6 shadow-card">
+          <h2 className="text-[15px] font-semibold text-[#172538] mb-3">Quick Risk Check for a New Applicant</h2>
+          <form onSubmit={submitScore} className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#68778A] mb-1">Applicant ID</label>
+              <input value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })} placeholder="APP_4021" required className="w-full rounded-lg border border-[#E5EAF0] px-2.5 py-2 text-xs" />
             </div>
-            <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
-              {customers.map((c) => (
-                <button
-                  key={c.customer_id}
-                  onClick={() => hasModel && selectCustomer(c.customer_id)}
-                  className={`w-full text-left px-4 py-3 flex items-center justify-between hover:bg-slate-50 transition ${
-                    selectedId === c.customer_id ? "bg-blue-50/70 border-l-4 border-blue-600" : ""
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-semibold text-slate-900">{c.customer_id}</div>
-                    <div className="text-xs text-slate-500">{c.segment_label || "Uploaded record"}</div>
-                  </div>
-                  <div className="text-right">
-                    <RiskBadge band={c.risk_band} />
-                    <div className="text-xs text-slate-500 mt-1">
-                      {c.probability !== null ? `${(c.probability * 100).toFixed(1)}%` : "Train model"}
-                    </div>
-                  </div>
-                </button>
-              ))}
+            <div>
+              <label className="block text-[11px] font-semibold text-[#68778A] mb-1">Card Usage (0.0–1.5)</label>
+              <input type="number" step="0.01" min="0" value={form.RevolvingUtilizationOfUnsecuredLines} onChange={(e) => setForm({ ...form, RevolvingUtilizationOfUnsecuredLines: Number(e.target.value) })} className="w-full rounded-lg border border-[#E5EAF0] px-2.5 py-2 text-xs" />
             </div>
-          </div>
-
-          <div className="lg:col-span-2 space-y-6">
-            {!hasModel ? (
-              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-                Train a model on the Models page to unlock per-customer probabilities, SHAP attributions, and What-If simulations.
-              </div>
-            ) : (
-              riskDetail && explanation && (
-                <>
-                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <div className="text-xs text-slate-500 uppercase font-semibold">Selected Borrower</div>
-                      <h2 className="text-xl font-bold text-slate-900">{selectedId}</h2>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Segment: {riskDetail.segment_label || "N/A"} • Model v{riskDetail.model_version}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-3xl font-bold text-slate-900">
-                        {(riskDetail.probability * 100).toFixed(1)}%
-                      </div>
-                      <div className="mt-1"><RiskBadge band={riskDetail.risk_band} /></div>
-                    </div>
-                  </div>
-
-                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-                    <h3 className="text-base font-semibold text-slate-900 mb-1">
-                      Local Feature Contributions ({explanation.method})
-                    </h3>
-                    <p className="text-xs text-slate-500 mb-4">{explanation.interpretation_note}</p>
-                    <div className="h-64">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={explanation.contributions.slice(0, 7)} layout="vertical" margin={{ left: 90 }}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                          <XAxis type="number" tick={{ fontSize: 11 }} />
-                          <YAxis dataKey="feature" type="category" width={160} tick={{ fontSize: 10 }} />
-                          <Tooltip />
-                          <Bar dataKey="contribution">
-                            {explanation.contributions.slice(0, 7).map((entry: any, idx: number) => (
-                              <Cell key={idx} fill={entry.contribution >= 0 ? "#B91C1C" : "#0D9488"} />
-                            ))}
-                          </Bar>
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
-                    <h3 className="text-base font-semibold text-slate-900 mb-1">Hypothetical What-If Simulation</h3>
-                    <p className="text-xs text-slate-500 mb-4">
-                      Adjust Revolving Credit Utilization to observe score sensitivity (simulation only, not a guarantee).
-                    </p>
-                    <div className="flex flex-wrap items-center gap-4">
-                      <input type="range" min="0" max="1.5" step="0.05" value={whatIfUtil} onChange={(e) => setWhatIfUtil(Number(e.target.value))} className="w-56" />
-                      <span className="text-sm font-mono font-semibold">{(whatIfUtil * 100).toFixed(0)}%</span>
-                      <button onClick={runWhatIf} className="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-sm font-medium hover:bg-blue-700">
-                        Simulate Score
-                      </button>
-                    </div>
-                    {whatIfResult && (
-                      <div className="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200 text-sm flex items-center justify-between">
-                        <span>Simulated Probability: <strong>{(whatIfResult.simulated_probability * 100).toFixed(1)}%</strong></span>
-                        <RiskBadge band={whatIfResult.simulated_risk_band} />
-                      </div>
-                    )}
-                  </div>
-                </>
-              )
-            )}
-          </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#68778A] mb-1">Age (Years)</label>
+              <input type="number" min="18" max="120" value={form.age} onChange={(e) => setForm({ ...form, age: Number(e.target.value) })} className="w-full rounded-lg border border-[#E5EAF0] px-2.5 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#68778A] mb-1">Debt vs Income Ratio</label>
+              <input type="number" step="0.01" min="0" value={form.DebtRatio} onChange={(e) => setForm({ ...form, DebtRatio: Number(e.target.value) })} className="w-full rounded-lg border border-[#E5EAF0] px-2.5 py-2 text-xs" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#68778A] mb-1">Monthly Income</label>
+              <input type="number" min="0" value={form.MonthlyIncome} onChange={(e) => setForm({ ...form, MonthlyIncome: Number(e.target.value) })} className="w-full rounded-lg border border-[#E5EAF0] px-2.5 py-2 text-xs" />
+            </div>
+            <button type="submit" className="py-2 px-4 rounded-lg bg-[#3567D4] text-white text-xs font-semibold hover:bg-blue-700">
+              Calculate Risk
+            </button>
+          </form>
+          {liveScore && (
+            <div className="mt-4 p-3.5 rounded-lg bg-[#F5F7FA] border border-[#E5EAF0] flex items-center justify-between text-xs">
+              <span>
+                Result saved for <strong>{liveScore.customer_id}</strong>: <strong>{(liveScore.default_probability * 100).toFixed(1)}%</strong> ({riskPlainMeaning(liveScore.risk_band)})
+              </span>
+              <RiskBadge band={liveScore.risk_band} />
+            </div>
+          )}
         </div>
       )}
+
+      <div className="bg-white rounded-xl border border-[#E5EAF0] shadow-card overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E5EAF0] flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search Loan ID (e.g. LN-4812)..."
+            className="px-3 py-1.5 rounded-lg border border-[#E5EAF0] bg-[#F5F7FA] text-xs w-64 focus:bg-white focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[#68778A] mr-1">Showing {filtered.length} borrowers •</span>
+            <span className="text-[#68778A]">Filter:</span>
+            {["ALL", "High", "Medium", "Low"].map((b) => (
+              <button
+                key={b}
+                onClick={() => setBandFilter(b)}
+                className={`px-2.5 py-1 rounded-md font-medium border ${
+                  bandFilter === b ? "bg-[#14243A] text-white border-[#14243A]" : "bg-white text-[#68778A] border-[#E5EAF0]"
+                }`}
+              >
+                {b === "ALL" ? "All Customers" : `${b} Risk`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-[#F5F7FA] text-[#68778A] uppercase border-b border-[#E5EAF0]">
+              <tr>
+                <th className="px-5 py-3">Customer ID</th>
+                <th className="px-5 py-3 text-right">Risk Score</th>
+                <th className="px-5 py-3">Risk Level</th>
+                <th className="px-5 py-3">Recommended Next Step</th>
+                <th className="px-5 py-3">Main Alert</th>
+                <th className="px-5 py-3 text-right">Report</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E5EAF0]">
+              {filtered.map((c) => (
+                <tr key={c.customer_id} className="hover:bg-[#F5F7FA]/70">
+                  <td className="px-5 py-3 font-mono font-semibold text-[#172538]">{c.customer_id}</td>
+                  <td className="px-5 py-3 text-right tabular-nums font-bold">
+                    {c.probability !== null ? `${(c.probability * 100).toFixed(1)}%` : "—"}
+                  </td>
+                  <td className="px-5 py-3"><RiskBadge band={c.risk_band} /></td>
+                  <td className="px-5 py-3 text-[#172538]">{riskPlainMeaning(c.risk_band)}</td>
+                  <td className="px-5 py-3 text-[#68778A]">{c.early_warning_indicators?.[0] || "Normal payment profile"}</td>
+                  <td className="px-5 py-3 text-right">
+                    <Link href={`/customers/${encodeURIComponent(c.customer_id)}`} className="inline-flex items-center gap-1 font-semibold text-[#3567D4] hover:underline">
+                      Open Why & Review <ArrowRight className="h-3 w-3" />
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

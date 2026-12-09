@@ -1,17 +1,20 @@
-"""Model evaluation metrics, probability calibration, and business-cost threshold tuning."""
+"""Model evaluation metrics, curves, calibration, and business-cost threshold tuning."""
 
 from __future__ import annotations
 
 from typing import Any
 import numpy as np
+from sklearn.calibration import calibration_curve
 from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
     confusion_matrix,
     f1_score,
+    precision_recall_curve,
     precision_score,
     recall_score,
     roc_auc_score,
+    roc_curve,
 )
 
 
@@ -41,6 +44,35 @@ def compute_classification_metrics(
     }
 
 
+def compute_curve_points(
+    y_true: np.ndarray,
+    y_prob: np.ndarray,
+    max_points: int = 25,
+) -> dict[str, list[dict[str, float]]]:
+    """Sample ROC, Precision-Recall, and Calibration reliability curve coordinates."""
+    if len(np.unique(y_true)) < 2:
+        return {"roc": [], "pr": [], "calibration": []}
+
+    fpr, tpr, _ = roc_curve(y_true, y_prob)
+    idx_roc = np.linspace(0, len(fpr) - 1, min(max_points, len(fpr)), dtype=int)
+    roc_pts = [{"fpr": round(float(fpr[i]), 4), "tpr": round(float(tpr[i]), 4)} for i in idx_roc]
+
+    prec, rec, _ = precision_recall_curve(y_true, y_prob)
+    idx_pr = np.linspace(0, len(prec) - 1, min(max_points, len(prec)), dtype=int)
+    pr_pts = [{"recall": round(float(rec[i]), 4), "precision": round(float(prec[i]), 4)} for i in idx_pr]
+
+    try:
+        prob_true, prob_pred = calibration_curve(y_true, y_prob, n_bins=8, strategy="uniform")
+        cal_pts = [
+            {"predicted": round(float(pp), 4), "observed": round(float(pt), 4)}
+            for pp, pt in zip(prob_pred, prob_true)
+        ]
+    except Exception:
+        cal_pts = []
+
+    return {"roc": roc_pts, "pr": pr_pts, "calibration": cal_pts}
+
+
 def optimize_threshold_by_business_cost(
     y_true: np.ndarray,
     y_prob: np.ndarray,
@@ -48,10 +80,7 @@ def optimize_threshold_by_business_cost(
     cost_fp: float = 1.0,
     cost_review: float = 0.5,
 ) -> dict[str, Any]:
-    """Sweep thresholds to minimize illustrative expected business cost.
-
-    Note: Costs are illustrative decision-support assumptions, not actual lender economics.
-    """
+    """Sweep thresholds to minimize illustrative expected business cost."""
     best_threshold = 0.50
     best_cost = float("inf")
     sweep: list[dict[str, Any]] = []

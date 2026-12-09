@@ -11,11 +11,13 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     organization: str = Field(default="Independent", max_length=160)
     role: str = Field(default="Risk Analyst", max_length=64)
+    role_passcode: str | None = Field(default=None, max_length=128)
 
 
 class LoginRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=200)
     password: str = Field(..., min_length=1, max_length=128)
+    role_passcode: str | None = Field(default=None, max_length=128)
 
 
 class UserOut(BaseModel):
