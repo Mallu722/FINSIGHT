@@ -2,17 +2,16 @@
 
 **Tagline:** *From borrower data to explainable risk insights.*
 
-FinSight AI 2.0 is a full-stack, authenticated, database-backed Data Science & Explainable AI (XAI) platform for credit delinquency risk estimation, local/global explainability, behavioral segmentation, fairness auditing, drift monitoring, and human-reviewed early interventions.
-
-**Zero Dummy Data Policy:** FinSight AI 2.0 ships with no pre-seeded fake borrowers or hardcoded dashboard metrics. Users create an account, sign in, upload their own CSV/Excel datasets (such as Kaggle *Give Me Some Credit*), train models directly on their data, and persist every record in PostgreSQL/SQLite.
+FinSight AI 2.0 is a full-stack, role-authenticated Data Science & Explainable AI (XAI) platform for credit delinquency risk estimation, local/global explainability, K-Means segmentation, fairness auditing, drift monitoring, and two-step human review governance.
 
 ## Key Capabilities
-- **Authentication & User-Scoped Workspaces:** PBKDF2-HMAC-SHA256 password hashing, HS256 JWT sessions, Sign Up / Sign In / Sign Out, and per-user data isolation (`backend/app/api/auth.py`).
-- **Data Ingestion, Quality & Live EDA:** Safe CSV/XLSX upload, SHA-256 fingerprinting, schema/bounds/duplicate/infinite-value validation (`ml/validation/validator.py`), and dynamic statistical EDA (`ml/data/eda_runner.py`).
-- **Leakage-Free Preprocessing & Feature Engineering:** Scikit-learn `Pipeline` + `ColumnTransformer` fitted strictly on training folds (`ml/preprocessing/pipeline.py`, `ml/features/feature_engineering.py`).
-- **In-App Multi-Model Benchmarking & Calibration:** Benchmarks `DummyClassifier`, `LogisticRegression` (balanced & SMOTE), `DecisionTree`, `RandomForest`, `HistGradientBoosting` (and `XGBoost` if installed) with Isotonic/Sigmoid probability calibration and illustrative business-cost threshold optimization (`ml/training/train_pipeline.py`).
-- **Explainable AI, Segmentation & Fairness:** Local/global feature contributions (`ml/explainability/shap_explainer.py`), K-Means behavioral clustering (`ml/segmentation/kmeans_segmenter.py`), age-band fairness audit (`ml/fairness/fairness_audit.py`), and PSI/KS drift monitoring (`ml/monitoring/drift.py`).
-- **Modern Fintech Dashboard UI:** Clean light architectural slate-grid canvas with Deep Navy sidebar, Recharts visualizations, live model training controls, borrower scoring form, What-If simulator, early intervention queue, and audit trail (`frontend/`).
+- **Role-Based Access Control (RBAC) & Role Passcodes:** PBKDF2-HMAC-SHA256 password hashing, HS256 JWT sessions, open `Risk Analyst` onboarding, plus separate server-verified authorization passcodes for `Data Scientist` and `Manager` roles (`backend/app/api/auth.py`).
+- **Three Distinct Role Dashboards:**
+  - **Risk Analyst:** Priority high-risk borrower queue, plain-English risk reasons, What-If simulation, and case submission (`Awaiting Manager Approval`).
+  - **Data Scientist:** Multi-algorithm ROC benchmarking, Global Top Risk Drivers, dataset health diagnostics, model training, and PSI drift checks.
+  - **Manager:** Challenger model sign-off (`Approved` / `Archived`), customer review case approval (`Approve Case` / `Send Back`), team SLA workload metrics, age-band fairness audit, and compliance audit log.
+- **Data Ingestion, Quality & Live EDA:** Safe CSV/XLSX upload, SHA-256 fingerprinting, schema/bounds/duplicate/infinite-value validation (`ml/validation/validator.py`), and statistical EDA (`ml/data/eda_runner.py`).
+- **Leakage-Free ML & XAI Pipeline:** Scikit-learn `Pipeline` + `ColumnTransformer`, calibrated classifiers, cost-sensitive thresholding (`ml/training/train_pipeline.py`), SHAP/baseline attribution (`ml/explainability/shap_explainer.py`), K-Means clustering (`ml/segmentation/kmeans_segmenter.py`), fairness audit (`ml/fairness/fairness_audit.py`), and PSI/KS drift checks (`ml/monitoring/drift.py`).
 
 ## Quickstart (Local Development)
 
@@ -29,22 +28,24 @@ cd FINSIGHT/frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:3000`, register an account at `/register`, upload your CSV/Excel dataset (e.g. `cs-training.csv`), and click **Train Models** on the Models page.
+Open `http://localhost:3000` and create your account at `/register`.
 
-### 3. Automated Test Suite
+### 3. Production Docker Compose (PostgreSQL + Backend + Standalone Frontend)
+```powershell
+cd FINSIGHT
+cp .env.example .env
+docker compose up --build -d
+```
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for cloud deployment instructions (`Render` Blueprint via `render.yaml`, Vercel + Render split hosting, and production security checklist).
+
+### 4. Automated Test Suite
 ```powershell
 cd FINSIGHT
 python -m pytest -v
 ```
-*(All tests run in isolated temporary directories and temporary databases without leaving dummy files in the workspace.)*
-
-### 4. Docker Compose (PostgreSQL + Backend + Frontend)
-```powershell
-cd FINSIGHT
-docker compose up --build
-```
 
 ## Documentation
+- [Production Deployment Guide](docs/DEPLOYMENT.md)
 - [Product Requirements Document (PRD)](docs/PRD.md)
 - [Technical Requirements Document (TRD)](docs/TRD.md)
 - [Complete Project Workflow](docs/PROJECT_WORKFLOW.md)

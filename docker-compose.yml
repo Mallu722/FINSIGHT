@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-finsight_db}
       POSTGRES_USER: ${POSTGRES_USER:-finsight_user}
@@ -19,25 +20,46 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    restart: unless-stopped
     environment:
+      APP_ENV: ${APP_ENV:-production}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-finsight_user}:${POSTGRES_PASSWORD:-finsight_dev_pw}@postgres:5432/${POSTGRES_DB:-finsight_db}
-      CORS_ORIGINS: http://localhost:3000
+      SECRET_KEY: ${SECRET_KEY:-finsight-compose-secret-change-in-production-32ch}
+      ROLE_PASSCODE_MANAGER: ${ROLE_PASSCODE_MANAGER:-FINSIGHT-MGR-2026}
+      ROLE_PASSCODE_DATA_SCIENTIST: ${ROLE_PASSCODE_DATA_SCIENTIST:-FINSIGHT-DS-2026}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     ports:
       - "8000:8000"
+    volumes:
+      - backend_uploads:/app/data/uploads
+      - backend_artifacts:/app/artifacts/models
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   frontend:
     build:
       context: .
       dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+    restart: unless-stopped
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+      BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8000}
     ports:
       - "3000:3000"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   postgres_data:
+  backend_uploads:
+  backend_artifacts:

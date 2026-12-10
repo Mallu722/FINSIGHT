@@ -8,11 +8,18 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from backend.app.core.config import settings
+from backend.app.core.config import Settings, settings
 from backend.app.db.models import Base
 from backend.app.db.session import get_db
 from backend.app.main import app
 from tests.conftest import make_test_dataframe
+
+
+def test_cloud_postgres_url_normalization() -> None:
+    s1 = Settings(database_url="postgres://user:pw@host:5432/db")
+    s2 = Settings(database_url="postgresql://user:pw@host:5432/db")
+    assert s1.database_url == "postgresql+psycopg://user:pw@host:5432/db"
+    assert s2.database_url == "postgresql+psycopg://user:pw@host:5432/db"
 
 
 @pytest.mark.asyncio
@@ -36,6 +43,11 @@ async def test_full_rbac_multi_role_e2e_flow(tmp_path: Path, monkeypatch: pytest
 
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # 0. Root database readiness health check
+            hlth = await client.get("/health")
+            assert hlth.status_code == 200
+            assert hlth.json()["database"] == "connected"
+
             # 1. Unauthenticated protected route must reject with 401
             unauth = await client.get("/api/v1/overview")
             assert unauth.status_code == 401
